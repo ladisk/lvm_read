@@ -9,12 +9,22 @@ import time
 myPath = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, myPath + '/../')
 
+import pickle
+import shutil
+
+import lvm_read
 from lvm_read import read, read_str
 
-def test_short_lvm():   
-    data = read('./data/pickle_only.lvm')
-    np.testing.assert_equal(data[0]['data'][0,0],0.914018)
 
+@pytest.fixture(autouse=True)
+def cache_dir(tmp_path, monkeypatch):
+    """Keep the cache of every test in its own temporary directory."""
+    d = tmp_path / 'cache'
+    monkeypatch.setenv('LVM_READ_CACHE_DIR', str(d))
+    return d
+
+
+def test_short_lvm():
     data = read('./data/short.lvm', read_from_pickle=False)
     np.testing.assert_equal(data[0]['data'][0,0],0.914018)
 
@@ -164,3 +174,95 @@ if __name__ == '__mains__':
 if __name__ == '__main__':
     test_comma_separator()
     #timing_on_long_short_lvm()
+
+def _malicious_pickle(pkl, marker):
+    """Write a pickle that creates ``marker`` when it is loaded."""
+    class Gadget:
+        def __reduce__(self):
+            return (pathlib_touch, (str(marker),))
+    with open(pkl, 'wb') as f:
+        pickle.dump(Gadget(), f)
+
+
+def pathlib_touch(p):
+    open(p, 'w').close()
+    return {'Segments': 0, 'pwned': True}
+
+
+@pytest.mark.parametrize('kwargs', [{}, {'read_from_pickle': False},
+                                    {'read_from_pickle': True, 'dump_file': False}])
+def test_sidecar_pickle_is_never_loaded(tmp_path, kwargs):
+    """A ``.lvm.pkl`` that came with the data must not be unpickled (issue #26)."""
+    lvm = tmp_path / 'run1.lvm'
+    shutil.copy('./data/short.lvm', lvm)
+    marker = tmp_path / 'loaded'
+    _malicious_pickle(str(lvm) + '.pkl', marker)
+    os.utime(str(lvm) + '.pkl', (time.time() + 10, time.time() + 10))
+
+    data = read(str(lvm), **kwargs)
+
+    assert not marker.exists()
+    assert 'pwned' not in data
+    np.testing.assert_equal(data[0]['data'][0, 0], 0.914018)
+
+
+def test_no_file_without_lvm(tmp_path):
+    """Only a ``.pkl`` without the ``.lvm`` is no longer read."""
+    _malicious_pickle(str(tmp_path / 'x.lvm.pkl'), tmp_path / 'loaded')
+    with pytest.raises(FileNotFoundError):
+        read(str(tmp_path / 'x.lvm'))
+    assert not (tmp_path / 'loaded').exists()
+
+
+def test_cache_in_user_dir(tmp_path, cache_dir):
+    """The cache goes to the cache directory, keyed by contents, not next to the file."""
+    lvm = tmp_path / 'a.lvm'
+    shutil.copy('./data/short.lvm', lvm)
+    first = read(str(lvm))
+    assert not os.path.exists(str(lvm) + '.pkl')
+    cached = list(cache_dir.glob('*.pkl'))
+    assert len(cached) == 1
+
+    # a copy with the same contents under another name uses the same cache
+    other = tmp_path / 'b.lvm'
+    shutil.copy(lvm, other)
+    again = read(str(other))
+    assert list(cache_dir.glob('*.pkl')) == cached
+    np.testing.assert_equal(again[0]['data'], first[0]['data'])
+
+    # changed contents get a new cache entry and are parsed again
+    with open(other, 'a') as f:
+        f.write('\n')
+    read(str(other))
+    assert len(list(cache_dir.glob('*.pkl'))) == 2
+
+
+def test_cache_is_used(tmp_path, cache_dir):
+    lvm = tmp_path / 'a.lvm'
+    shutil.copy('./data/short.lvm', lvm)
+    read(str(lvm))
+    cache_file = lvm_read._cache_file(str(lvm))
+    with open(cache_file, 'wb') as f:
+        pickle.dump({'Segments': 0, 'from_cache': True}, f)
+    assert read(str(lvm))['from_cache']
+    assert 'from_cache' not in read(str(lvm), read_from_pickle=False)
+
+
+def test_unwritable_cache_dir(tmp_path, monkeypatch):
+    """A cache that cannot be written does not stop the file being read."""
+    blocker = tmp_path / 'file'
+    blocker.write_text('')
+    monkeypatch.setenv('LVM_READ_CACHE_DIR', str(blocker / 'cache'))
+    data = read('./data/short.lvm')
+    np.testing.assert_equal(data[0]['data'][0, 0], 0.914018)
+
+
+def test_corrupt_cache_is_ignored(tmp_path, cache_dir):
+    lvm = tmp_path / 'a.lvm'
+    shutil.copy('./data/short.lvm', lvm)
+    cache_file = lvm_read._cache_file(str(lvm))
+    os.makedirs(os.path.dirname(cache_file))
+    with open(cache_file, 'wb') as f:
+        f.write(b'not a pickle')
+    data = read(str(lvm))
+    np.testing.assert_equal(data[0]['data'][0, 0], 0.914018)

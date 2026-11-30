@@ -105,9 +105,8 @@ data/tmp.uff
 data/tmp.unv
 data/measurement_58b.uff
 
-# pickle caches written by lvm_read.read(), except the test fixture
-data/*.pkl
-!data/pickle_only.lvm.pkl
+# pickle caches written next to the data by lvm_read <= 1.26
+*.lvm.pkl
 .idea/
 .pypirc
 .vscode

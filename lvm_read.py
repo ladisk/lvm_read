@@ -4,45 +4,87 @@ This module is used for the reading LabView Measurement File
 Author: Janko Slavič et al. (janko.slavic@fs.uni-lj.si)
 """
 from ast import literal_eval
+import hashlib
+import os
 from os import path
 import pickle
+import sys
+import tempfile
 import numpy as np
 import io
 
 __version__ = '1.26'
 
-def _lvm_pickle(filename):
-    """ Reads pickle file (for local use)
+def _cache_dir():
+    """Directory of the parsed-file cache, private to the current user.
 
-    :param filename: filename of lvm file
-    :return lvm_data: dict with lvm data
+    ``LVM_READ_CACHE_DIR`` overrides the default, which is the platform's
+    per-user cache directory.
     """
-    p_file = '{}.pkl'.format(filename)
-    pickle_file_exist = path.exists(p_file)
-    original_file_exist = path.exists(filename)
-    if pickle_file_exist and original_file_exist:
-        read_pickle = path.getctime(p_file) > path.getctime(filename)
-    if not original_file_exist:
-        read_pickle = True
-    lvm_data = False
-    if pickle_file_exist and read_pickle:
-        f = open(p_file, 'rb')
-        lvm_data = pickle.load(f)
-        f.close()
-    return lvm_data
+    custom = os.environ.get('LVM_READ_CACHE_DIR')
+    if custom:
+        return custom
+    if sys.platform == 'win32':
+        base = os.environ.get('LOCALAPPDATA') or path.expanduser(r'~\AppData\Local')
+    elif sys.platform == 'darwin':
+        base = path.expanduser('~/Library/Caches')
+    else:
+        base = os.environ.get('XDG_CACHE_HOME') or path.expanduser('~/.cache')
+    return path.join(base, 'lvm_read')
 
 
-def _lvm_dump(lvm_data, filename, protocol=-1):
-    """ Dump lvm_data dict to disc
+def _cache_file(filename):
+    """Cache file for ``filename``, named by a hash of its contents.
+
+    The name also holds the package version, so a new release does not read
+    a cache written by an older one.
+    """
+    h = hashlib.sha256()
+    with open(filename, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return path.join(_cache_dir(), '{}-{}.pkl'.format(h.hexdigest(), __version__))
+
+
+def _lvm_pickle(cache_file):
+    """Read parsed lvm data from the user's cache.
+
+    Only the cache that ``_lvm_dump`` wrote is read, never a file that sits
+    next to the data: a pickle can run code when it is loaded.
+
+    :param cache_file: path from ``_cache_file``
+    :return lvm_data: dict with lvm data, or False if there is no usable cache
+    """
+    try:
+        with open(cache_file, 'rb') as f:
+            return pickle.load(f)
+    except Exception:
+        return False
+
+
+def _lvm_dump(lvm_data, cache_file, protocol=-1):
+    """Write parsed lvm data to the user's cache.
+
+    A cache that cannot be written (for example a read-only home directory)
+    is skipped silently.
 
     :param lvm_data: lvm data dict
-    :param filename: filename of the lvm file
+    :param cache_file: path from ``_cache_file``
     :param protocol: pickle protocol
     """
-    p_file = '{}.pkl'.format(filename)
-    output = open(p_file, 'wb')
-    pickle.dump(lvm_data, output, protocol=protocol)
-    output.close()
+    directory = path.dirname(cache_file)
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=directory, suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                pickle.dump(lvm_data, f, protocol=protocol)
+            os.replace(tmp, cache_file)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+    except OSError:
+        pass
 
 def _get_separator(file):
     separator = '\t'
@@ -205,16 +247,24 @@ def read_str(str, separator=None):
 
 
 def read(filename, read_from_pickle=True, dump_file=True):
-    """Read from .lvm file and by default for faster reading save to pickle.
+    """Read from .lvm file and by default cache the result for faster reading.
 
     See also specifications: http://www.ni.com/tutorial/4139/en/
 
     :param filename:            file which should be read
-    :param read_from_pickle:    if True, it tries to read from pickle
-    :param dump_file:           dump file to pickle (significantly increases performance)
+    :param read_from_pickle:    if True, return the cached result when the
+                                file contents have been read before
+    :param dump_file:           cache the result (significantly increases
+                                performance of the next read)
     :return:                    dictionary with lvm data; a segment whose last
                                 channel is ``Comment`` also holds ``comments``,
                                 one string per row
+
+    The cache is a pickle in the user's cache directory (``~/.cache/lvm_read``
+    on Linux; set ``LVM_READ_CACHE_DIR`` to change it), named by a hash of the
+    file contents. A ``<filename>.pkl`` next to the file, as written by
+    versions up to 1.26, is never read: a pickle can run code when it is
+    loaded, so only a cache this user wrote is trusted.
 
     Examples
     --------
@@ -228,14 +278,16 @@ def read(filename, read_from_pickle=True, dump_file=True):
     >>> lvm.keys() #explore the dictionary
     dict_keys(['', 'Date', 'X_Columns', 'Time_Pref', 'Time', 'Writer_Version',...
     """
-    lvm_data = _lvm_pickle(filename)
-    if read_from_pickle and lvm_data:
-        return lvm_data
-    else:
-        lvm_data = _read_lvm_base(filename)
-        if dump_file:
-            _lvm_dump(lvm_data, filename)
-        return lvm_data
+    if read_from_pickle or dump_file:
+        cache_file = _cache_file(filename)
+    if read_from_pickle:
+        lvm_data = _lvm_pickle(cache_file)
+        if lvm_data:
+            return lvm_data
+    lvm_data = _read_lvm_base(filename)
+    if dump_file:
+        _lvm_dump(lvm_data, cache_file)
+    return lvm_data
 
 
 if __name__ == '__main__':
