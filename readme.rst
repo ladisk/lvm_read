@@ -101,8 +101,16 @@ More
 See the `Showcase lvm_read.ipynb
 <https://github.com/ladisk/lvm_read/blob/master/Showcase%20lvm_read.ipynb>`_
 notebook for a walk through a few sample files, and the `file format
-specification <http://www.ni.com/tutorial/4139/en/>`_ for what the fields
-mean.
+specification
+<https://www.ni.com/en/support/documentation/supplemental/06/specification-for-the-labview-measurement-file---lvm-.html>`_
+for what the fields mean.
+
+Changes
+-------
+
+See the `releases <https://github.com/ladisk/lvm_read/releases>`_. Version
+2.0 moved the cache out of the data folder and no longer reads
+``<filename>.pkl`` files (see `Caching`_).
 
 .. |pytest| image:: https://github.com/ladisk/lvm_read/actions/workflows/python-package.yml/badge.svg
     :target: https://github.com/ladisk/lvm_read/actions
