@@ -1,19 +1,25 @@
 """
-This module is used for the reading LabView Measurement File
+Reader for LabVIEW Measurement files (``.lvm``).
+
+``read`` reads a file, ``read_str`` the contents of one as a string. Both
+return a dictionary with the header fields and one entry per data segment;
+see the readme for its layout.
 
 Author: Janko Slavič et al. (janko.slavic@fs.uni-lj.si)
 """
-from ast import literal_eval
 import hashlib
+import io
 import os
-from os import path
 import pickle
 import sys
 import tempfile
+from ast import literal_eval
+from os import path
+
 import numpy as np
-import io
 
 __version__ = '2.0'
+
 
 def _cache_dir():
     """Directory of the parsed-file cache, private to the current user.
@@ -93,12 +99,12 @@ def _get_separator(file):
         if line.startswith('Separator'):
             separator = line.strip()[9]
             break
-        if i>20: 
+        if i>20:
             break
         i+=1
-        
+
     if isinstance(file, io.IOBase):
-        file.seek(0) 
+        file.seek(0)
     return separator
 
 def _read_lvm_base(filename):
@@ -137,7 +143,7 @@ def read_lines(lines, separator='\t'):
     def to_float(a):
         try:
             return float(a.replace(lvm_data['Decimal_Separator'], '.'))
-        except:
+        except ValueError:
             return np.nan
     for line in lines:
         line = line.replace('\r', '')
@@ -231,14 +237,15 @@ def read_str(str, separator=None):
 
     Examples
     --------
-    >>> import numpy as np
-    >>> import urllib
-    >>> filename = 'short.lvm' #download a sample file from github
-    >>> sample_file = urllib.request.urlopen('https://github.com/ladisk/lvm_read/blob/master/data/'+filename).read()
-    >>> str = sample_file.decode('utf-8') # convert to string
-    >>> lvm = lvm_read.read_str(str) #read the string as lvm file content
-    >>> lvm.keys() #explore the dictionary
-    dict_keys(['', 'Date', 'X_Columns', 'Time_Pref', 'Time', 'Writer_Version',...
+    >>> import urllib.request
+    >>> import lvm_read
+    >>> url = 'https://raw.githubusercontent.com/ladisk/lvm_read/master/data/short.lvm'
+    >>> content = urllib.request.urlopen(url).read().decode('utf-8')
+    >>> lvm = lvm_read.read_str(content)
+    >>> lvm['Segments']
+    1
+    >>> lvm[0]['Channel names']
+    ['Excitation (Trigger)', 'Response (Trigger)', 'Comment']
     """
     lines = str.splitlines(keepends=True)
     if separator is None:
@@ -249,7 +256,8 @@ def read_str(str, separator=None):
 def read(filename, read_from_pickle=True, dump_file=True):
     """Read from .lvm file and by default cache the result for faster reading.
 
-    See also specifications: http://www.ni.com/tutorial/4139/en/
+    See also the file format specification:
+    https://www.ni.com/en/support/documentation/supplemental/06/specification-for-the-labview-measurement-file---lvm-.html
 
     :param filename:            file which should be read
     :param read_from_pickle:    if True, return the cached result when the
@@ -268,15 +276,15 @@ def read(filename, read_from_pickle=True, dump_file=True):
 
     Examples
     --------
-    >>> import numpy as np
-    >>> import urllib
-    >>> filename = 'short.lvm' #download a sample file from github
-    >>> sample_file = urllib.request.urlopen('https://github.com/ladisk/lvm_read/blob/master/data/'+filename).read()
-    >>> with open(filename, 'wb') as f: # save the file locally
-            f.write(sample_file)
-    >>> lvm = lvm_read.read('short.lvm') #read the file
-    >>> lvm.keys() #explore the dictionary
-    dict_keys(['', 'Date', 'X_Columns', 'Time_Pref', 'Time', 'Writer_Version',...
+    >>> import urllib.request
+    >>> import lvm_read
+    >>> url = 'https://raw.githubusercontent.com/ladisk/lvm_read/master/data/short.lvm'
+    >>> filename, _ = urllib.request.urlretrieve(url, 'short.lvm')
+    >>> lvm = lvm_read.read(filename)
+    >>> lvm[0]['data'].shape
+    (10, 2)
+    >>> lvm[0]['data'][0, 0]
+    np.float64(0.914018)
     """
     if read_from_pickle or dump_file:
         cache_file = _cache_file(filename)
@@ -288,16 +296,4 @@ def read(filename, read_from_pickle=True, dump_file=True):
     if dump_file:
         _lvm_dump(lvm_data, cache_file)
     return lvm_data
-
-
-if __name__ == '__main__':
-    import matplotlib.pyplot as plt
-
-    da = read('data/with_comments.lvm',read_from_pickle=False)
-    #da = read('data\with_empty_fields.lvm',read_from_pickle=False)
-    print(da.keys())
-    print('Number of segments:', da['Segments'])
-
-    plt.plot(da[0]['data'])
-    plt.show()
 

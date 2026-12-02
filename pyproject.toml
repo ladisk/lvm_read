@@ -22,24 +22,25 @@ classifiers = [
     'Programming Language :: Python :: 3.13',
     'Programming Language :: Python :: 3.14',
     'Programming Language :: Python :: 3.15',
-    "License :: OSI Approved :: MIT License",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "sphinx",
-    "twine",
-    "wheel",
-    "build",
     "pytest",
 ]
 
 [project.urls]
 homepage = "https://github.com/ladisk/lvm_read"
 source = "https://github.com/ladisk/lvm_read"
+changelog = "https://github.com/ladisk/lvm_read/releases"
+issues = "https://github.com/ladisk/lvm_read/issues"
 
 [tool.hatch.version]
 path = "lvm_read.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["lvm_read.py"]
+# tests and sample files are included so the sdist can be tested on its own
+include = ["lvm_read.py", "tests/", "data/*.lvm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
