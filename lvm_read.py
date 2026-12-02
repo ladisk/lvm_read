@@ -13,7 +13,7 @@ import tempfile
 import numpy as np
 import io
 
-__version__ = '1.26'
+__version__ = '2.0'
 
 def _cache_dir():
     """Directory of the parsed-file cache, private to the current user.
