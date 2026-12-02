@@ -81,11 +81,19 @@ whose header does not have it. A file no segment can be read from raises
 Caching
 -------
 
-``read`` writes a ``<filename>.pkl`` next to the file and reads it back on the
-next call, which is much faster than parsing the text again. Turn it off with
-``read_from_pickle=False`` and ``dump_file=False``. Note that the cache is a
-pickle: do not point ``read`` at ``.lvm`` files from an untrusted source while
-it is enabled.
+``read`` caches the parsed file and reads it back the next time a file with
+the same contents is read, which is much faster than parsing the text again.
+The cache lives in the user's cache directory (``~/.cache/lvm_read`` on Linux,
+``~/Library/Caches/lvm_read`` on macOS, ``%LOCALAPPDATA%\lvm_read`` on
+Windows), named by a SHA-256 hash of the file contents; set the
+``LVM_READ_CACHE_DIR`` environment variable to put it elsewhere, and delete
+the directory to clear it. Turn the cache off with ``read_from_pickle=False``
+and ``dump_file=False``.
+
+Versions up to 1.26 wrote the cache as ``<filename>.pkl`` next to the file
+and loaded it on every ``read``. Such a file can run code when it is loaded,
+so it is no longer read; ``.lvm.pkl`` files left by older versions can be
+deleted.
 
 More
 ----
